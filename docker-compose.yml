@@ -1,0 +1,75 @@
+services:
+  # Redis - для Bull queue система
+  redis:
+    image: redis:7-alpine
+    container_name: tg-parser-redis-v2
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - tg-lead-hunter-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Backend Server - Enhanced Node.js server
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tg-parser-backend-v2
+    ports:
+      - "8000:8000"
+    environment:
+      - NODE_ENV=production
+      - PORT=8000
+      - REDIS_URL=redis://redis:6379
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_SERVICE_KEY=${SUPABASE_SERVICE_KEY}
+      - MAX_CHATS_PER_ACCOUNT=${MAX_CHATS_PER_ACCOUNT:-10}
+      - MAX_REQUESTS_PER_HOUR=${MAX_REQUESTS_PER_HOUR:-30}
+      - COOLDOWN_MINUTES=${COOLDOWN_MINUTES:-15}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - tg-lead-hunter-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Frontend - React/Vite application
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        - VITE_SUPABASE_URL=${SUPABASE_URL}
+        - VITE_SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+        - VITE_BACKEND_URL=http://localhost:8000
+    container_name: tg-parser-frontend-v2
+    ports:
+      - "5173:80"
+    networks:
+      - tg-lead-hunter-network
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  redis_data:
+    driver: local
+
+networks:
+  tg-lead-hunter-network:
+    driver: bridge
